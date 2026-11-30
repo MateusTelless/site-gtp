@@ -188,6 +188,16 @@ async function run(){
  await ok(await call('admin/financeiro/baixa','POST',{parcela:first.id,valor:120000,forma:'pix',data:enrollment.todaySP(),obs:'Comprovante conferido'}));
  assert.equal((await call('admin/financeiro/baixa','POST',{parcela:first.id,valor:120000,forma:'pix',data:enrollment.todaySP()})).status,409,'baixa em dobro');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM payments').get().n,1);assert.equal(db.prepare('SELECT status FROM enrollments WHERE id=?').get(e.id).status,'aguardando_biometria');
+ // Recibo: só de parcela paga, para administrador, financeiro e secretaria; fica no registro; a conferência pública mostra só as iniciais.
+ let rec=await call('admin/financeiro/recibo?parcela='+first.id);assert.equal(rec.status,200);let html=await rec.text();
+ assert.match(html,/<h1>RECIBO<\/h1><p>Nº [0-9A-Z]+-01<\/p>/);assert.match(html,/logo-marinho-teste\.png/);assert.match(html,/Recebido por: Curso General Telles Pires/);assert.match(html,/mil e duzentos reais/);assert.match(html,/Forma de pagamento<\/th><td>Pix/);
+ assert.doesNotMatch(html,new RegExp(adult.cpf+'|adulto@example'),'recibo com CPF ou e-mail');assert.match(rec.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action='recibo_emitido'").get().n,1);
+ assert.equal((await call('admin/financeiro/recibo?parcela='+detail.financeiro.parcelas[1].id)).status,404,'recibo de parcela em aberto');
+ const payId=db.prepare('SELECT id FROM payments').get().id;as(null);
+ html=await (await call('matricula/recibo?c='+payId)).text();assert.match(html,/Recibo verdadeiro/);assert.doesNotMatch(html,/Pessoa Adulta Teste/,'conferência mostrou o nome inteiro');assert.match(html,/R\$\s?1\.200,00/);
+ assert.equal((await call('matricula/recibo?c=00000000-0000-0000-0000-000000000000')).status,404);
+ as('ver@example.test');assert.equal((await call('admin/financeiro/recibo?parcela='+first.id)).status,403,'consulta não emite recibo');as('fin@example.test');
  const second=detail.financeiro.parcelas[1];assert.equal((await call('admin/financeiro/cancelar-parcela','POST',{parcela:second.id,motivo:''})).status,400);await ok(await call('admin/financeiro/cancelar-parcela','POST',{parcela:second.id,motivo:'Bolsa parcial concedida'}));
  assert.equal((await call('admin/financeiro/cancelar-parcela','POST',{parcela:first.id,motivo:'Teste de parcela paga'})).status,409);
  // Parcela vencida entra no resumo e na lista de vencidas.

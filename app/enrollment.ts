@@ -178,6 +178,89 @@ export async function docusealWebhook(req:Request,DB:D1Database,contracts:Contra
  await archiveSignedContract(DB,req,bucket,contracts,null,e.id,ref);
  return json({ok:true});
 }
+
+// Recibo de parcela paga (decisão do dono, 30/11/2026: no padrão do recibo do Lexus, recebido por "Curso General Telles Pires",
+// sem nota fiscal). Sai sempre dos pagamentos confirmados no banco, então pode ser emitido de novo a qualquer hora com o mesmo conteúdo.
+// Número do recibo: RA do aluno + número da parcela (ex.: 7076-03; "M" para a taxa de matrícula). Sem CPF, e-mail ou endereço.
+// Código de conferência = id do pagamento (UUID, não adivinhável). A página pública de conferência mostra só as iniciais do aluno.
+const escHtml=(s:unknown)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+const PAID_LABEL:Record<string,string>={pix:'Pix',cartao:'Cartão de crédito',dinheiro:'Dinheiro',transferencia:'Transferência bancária',boleto:'Boleto'};
+const initials=(name:string)=>String(name||'').split(/\s+/).filter(w=>w&&!/^(d[aeo]s?|e)$/i.test(w)).map(w=>w[0].toUpperCase()+'.').join(' ');
+// Valor por extenso, como nos recibos em papel ("mil e quinhentos reais e trinta centavos").
+export function brlWords(c:number):string{
+ const U=['zero','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez','onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove'];
+ const D=['','','vinte','trinta','quarenta','cinquenta','sessenta','setenta','oitenta','noventa'];
+ const C=['','cento','duzentos','trezentos','quatrocentos','quinhentos','seiscentos','setecentos','oitocentos','novecentos'];
+ const under1000=(n:number):string=>{if(n===100)return 'cem';const h=Math.floor(n/100),r=n%100,parts:string[]=[];if(h)parts.push(C[h]);if(r)parts.push(r<20?U[r]:D[Math.floor(r/10)]+(r%10?' e '+U[r%10]:''));return parts.join(' e ')};
+ const words=(n:number):string=>{if(n===0)return 'zero';const groups:[number,string,string][]=[[1e6,'milhão','milhões'],[1e3,'mil','mil']],out:string[]=[];let rest=n;
+  for(const [size,one,many] of groups){const g=Math.floor(rest/size);rest%=size;if(g)out.push(size===1e3&&g===1?'mil':under1000(g)+' '+(g===1?one:many))}
+  if(rest)out.push(under1000(rest));
+  // "e" antes do último grupo quando ele é menor que cem ou é uma centena exata ("mil e quinhentos", "mil e vinte"); senão vírgula ("mil, quinhentos e trinta").
+  if(out.length<2)return out[0];
+  return out.slice(0,-1).join(', ')+(!rest||rest<100||rest%100===0?' e ':', ')+out[out.length-1]};
+ const r=Math.floor(c/100),cts=c%100,parts:string[]=[];
+ if(r)parts.push(words(r)+(r%1e6===0?' de':'')+(r===1?' real':' reais'));
+ if(cts)parts.push(words(cts)+(cts===1?' centavo':' centavos'));
+ return parts.join(' e ')||'zero real';
+}
+async function receiptData(DB:D1Database,where:'installment'|'payment',id:string){
+ const pay=await DB.prepare(`SELECT y.id,y.installment_id,y.paid_on,y.method,y.amount_cents FROM payments y WHERE y.status='confirmado' AND ${where==='installment'?'y.installment_id':'y.id'}=? ORDER BY y.paid_on DESC,y.created_at DESC LIMIT 1`).bind(id).first<Row>();
+ if(!pay)return null;
+ const i=await DB.prepare('SELECT i.*,(SELECT COALESCE(SUM(amount_cents),0) FROM payments y WHERE y.installment_id=i.id AND y.status=\'confirmado\') AS paid_cents FROM installments i WHERE i.id=?').bind(pay.installment_id).first<Row>();if(!i)return null;
+ const e=await DB.prepare('SELECT e.id,e.payment_method,e.card_installments,e.payer_person_id,c.name AS class_name,c.exam,st.ra,sp.full_name AS student_name,pp.full_name AS payer_name FROM enrollments e JOIN classes c ON c.id=e.class_id JOIN students st ON st.id=e.student_id JOIN people sp ON sp.id=st.person_id LEFT JOIN people pp ON pp.id=e.payer_person_id WHERE e.id=?').bind(i.enrollment_id).first<Row>();if(!e)return null;
+ const sums=await DB.prepare("SELECT COALESCE(SUM(CASE WHEN i.status<>'cancelada' THEN i.amount_cents END),0) AS total,COALESCE(SUM(CASE WHEN i.status='aberta' THEN i.amount_cents END),0) AS open,SUM(CASE WHEN i.status<>'cancelada' AND i.kind<>'matricula' THEN 1 ELSE 0 END) AS n FROM installments i WHERE i.enrollment_id=?").bind(e.id).first<Row>();
+ const paidAll=await DB.prepare("SELECT COALESCE(SUM(y.amount_cents),0) AS s FROM payments y JOIN installments i ON i.id=y.installment_id WHERE i.enrollment_id=? AND y.status='confirmado'").bind(e.id).first<Row>();
+ const matricula=i.kind==='matricula',n=Number(sums?.n||0);
+ return {numero:(e.ra||enrollmentCode(e.id))+'-'+(matricula?'M':pad(Number(i.number)||0)),codigo:String(pay.id),
+  pagador:e.payer_name||e.student_name,aluno:e.student_name,ra:e.ra||'',curso:e.exam,turma:e.class_name,
+  referente:matricula?'taxa de matrícula':(n>1?i.number+'ª parcela de '+n:'parcela única'),
+  vencimento:i.due_on,valor_parcela:i.amount_cents,pago_em:pay.paid_on,valor_pago:Number(i.paid_cents)||pay.amount_cents,
+  forma:(PAID_LABEL[pay.method]||pay.method)+(pay.method==='cartao'&&e.payment_method==='cartao'&&e.card_installments>1?' em '+e.card_installments+'x':''),
+  total_contrato:Number(sums?.total||0),total_pago:Number(paidAll?.s||0),em_aberto:Number(sums?.open||0),enrollment_id:e.id};
+}
+type Receipt=NonNullable<Awaited<ReturnType<typeof receiptData>>>;
+// Identidade do site (public/style.css): azul-marinho #082649/#061b35, dourado #d3b476, Manrope nos títulos e DM Sans no texto,
+// logo oficial do topo do site (logo-marinho-teste.png). As cores saem também na impressão (print-color-adjust).
+const RECEIPT_LOGO='/logo-marinho-teste.png';
+const RECEIPT_FONTS='https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Manrope:wght@600;700;800&display=swap';
+const RECEIPT_CSS=`*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;background:#f3f6fa;color:#102c4d;font:15px/1.55 'DM Sans',Arial,sans-serif}
+.sheet{position:relative;overflow:hidden;max-width:780px;margin:24px auto;background:#fff;border:1px solid #dbe3ed;border-radius:10px;box-shadow:0 10px 30px rgba(8,38,73,.08)}
+.sheet>.mark{position:absolute;right:-90px;bottom:-90px;width:420px;opacity:.05;pointer-events:none}
+.top{display:flex;align-items:center;gap:18px;padding:28px 40px 22px}.top img{width:84px;height:84px;object-fit:contain;flex-shrink:0}
+.top b{display:block;font:800 25px/1.05 Manrope,Arial,sans-serif;color:#082649;letter-spacing:.01em;text-transform:uppercase}
+.top span{display:block;margin-top:6px;font:700 11px/1.4 'DM Sans',Arial,sans-serif;color:#a88a4c;letter-spacing:.22em;text-transform:uppercase}
+.band{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#082649;color:#fff;padding:14px 40px;border-top:4px solid #d3b476}
+.band h1{margin:0;font:800 22px/1 Manrope,Arial,sans-serif;letter-spacing:.24em}.band p{margin:0;font:600 14px Manrope,Arial,sans-serif;color:#d3b476;letter-spacing:.04em}
+.body{position:relative;padding:28px 40px 30px}
+.lead{margin:0 0 22px;font-size:16px;line-height:1.7}.lead b{color:#082649}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:9px 12px;border-bottom:1px solid #dbe3ed}th{width:40%;color:#5c6d82;font-weight:500}td{font-weight:500}
+tr.paid td,tr.paid th{background:#fbf7ee;color:#082649;font-weight:700;border-bottom:2px solid #d3b476}
+.totals{display:flex;gap:12px;margin-top:22px}.totals div{flex:1;border:1px solid #dbe3ed;border-top:3px solid #082649;border-radius:6px;padding:10px 14px;font-size:12px;color:#5c6d82;text-transform:uppercase;letter-spacing:.08em}
+.totals b{display:block;margin-top:2px;font:800 18px Manrope,Arial,sans-serif;color:#082649;letter-spacing:0;text-transform:none}.totals .open{border-top-color:#d3b476}
+.sign{margin-top:40px;text-align:center;font-size:14px}.sign p{margin:0}.sign .line{width:55%;margin:0 auto 8px;border-top:1px solid #082649}.sign b{font-family:Manrope,Arial,sans-serif;color:#082649}.sign small{color:#5c6d82}
+footer{background:#f3f6fa;border-top:1px solid #dbe3ed;padding:14px 40px;font-size:12px;color:#5c6d82;word-break:break-all}footer b{color:#082649}
+.actions{max-width:780px;margin:18px auto 0;text-align:right}.actions button{font:700 14px 'DM Sans',Arial,sans-serif;padding:11px 18px;border:0;border-radius:6px;background:#082649;color:#fff;cursor:pointer;border-bottom:3px solid #d3b476}
+.ok{max-width:560px;margin:40px auto;background:#fff;border:1px solid #dbe3ed;border-top:4px solid #d3b476;border-radius:10px;padding:28px 32px}.ok img{width:64px;height:64px}.ok h1{font:800 22px Manrope,Arial,sans-serif;color:#082649;margin:12px 0}
+@media (max-width:620px){.sheet{margin:0;border:0;border-radius:0}.top,.band,.body,footer{padding-left:18px;padding-right:18px}.top img{width:60px;height:60px}.top b{font-size:19px}.band{flex-direction:column;align-items:flex-start}.totals{flex-direction:column}.actions{padding:0 18px}}
+@media print{@page{margin:12mm}body{background:#fff}.sheet{margin:0;border:0;box-shadow:none;border-radius:0}.actions{display:none}}`;
+function receiptPage(r:Receipt,origin:string,nonce:string){
+ const conf=origin+'/api/matricula/recibo?c='+encodeURIComponent(r.codigo);
+ const row=(k:string,v:string)=>`<tr><th>${k}</th><td>${escHtml(v)}</td></tr>`;
+ return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Recibo ${escHtml(r.numero)} · GETEPÊ</title><link rel="stylesheet" href="${RECEIPT_FONTS}"><style>${RECEIPT_CSS}</style></head><body>
+<div class="actions"><button type="button" id="print">Imprimir ou salvar em PDF</button></div>
+<main class="sheet"><img class="mark" src="${RECEIPT_LOGO}" alt="">
+<div class="top"><img src="${RECEIPT_LOGO}" alt="Logotipo do Curso General Telles Pires"><div><b>Curso General Telles Pires</b><span>Escolas militares · GETEPÊ</span></div></div>
+<div class="band"><h1>RECIBO</h1><p>Nº ${escHtml(r.numero)}</p></div>
+<div class="body"><p class="lead">Recebemos de <b>${escHtml(r.pagador)}</b> a importância de <b>${escHtml(brl(r.valor_pago))}</b> (${escHtml(brlWords(r.valor_pago))}), referente à ${escHtml(r.referente)} do curso ${escHtml(r.curso)}, turma ${escHtml(r.turma)}${r.pagador!==r.aluno?', do(a) aluno(a) <b>'+escHtml(r.aluno)+'</b>':''}.</p>
+<table>${row('Aluno(a)',r.aluno+(r.ra?' · RA '+r.ra:''))}${row('Referente a',r.referente)}${row('Data de vencimento',br(r.vencimento))}${row('Valor da parcela',brl(r.valor_parcela))}${row('Data do pagamento',br(r.pago_em))}${row('Forma de pagamento',r.forma)}<tr class="paid"><th>Valor pago</th><td>${escHtml(brl(r.valor_pago))}</td></tr></table>
+<div class="totals"><div>Total do contrato<b>${brl(r.total_contrato)}</b></div><div>Total pago<b>${brl(r.total_pago)}</b></div><div class="open">Em aberto<b>${brl(r.em_aberto)}</b></div></div>
+<div class="sign"><div class="line"></div><p><b>Recebido por: Curso General Telles Pires</b></p><p><small>Emitido em ${br(todaySP())}</small></p></div></div>
+<footer>Para conferir se este recibo é verdadeiro, acesse ${escHtml(conf)}<br><b>Código:</b> ${escHtml(r.codigo.replace(/-/g,'').slice(0,12).toUpperCase())}</footer></main>
+<script nonce="${nonce}">document.getElementById('print').addEventListener('click',()=>window.print())</script></body></html>`;
+}
+const htmlHeaders=(nonce?:string)=>({'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex','Referrer-Policy':'no-referrer',
+ 'Content-Security-Policy':`default-src 'none'; img-src 'self'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src ${nonce?`'nonce-${nonce}'`:"'none'"}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`});
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 async function readBody(req:Request,max:number):Promise<Row>{const raw=await req.text();if(raw.length>max)fail('Conteúdo muito grande.',413);let data:unknown;try{data=JSON.parse(raw)}catch{fail('Dados inválidos.')}if(!data||typeof data!=='object'||Array.isArray(data))fail('Dados inválidos.');return data as Row}
 const ip=(req:Request)=>req.headers.get('cf-connecting-ip')||'';
@@ -356,6 +439,14 @@ const total=(rows:{amount_cents:number}[])=>rows.reduce((s,r)=>s+r.amount_cents,
 
 // Rotas públicas: /api/matricula/opcoes, /api/matricula/simular e /api/matricula.
 export async function enrollmentPublic(req:Request,path:string,DB:D1Database,sync?:SheetSync,bucket?:R2Bucket,verify?:DocVerifier,contracts?:ContractApi,raBase?:number):Promise<Response|null>{
+ // Conferência pública do recibo pelo código impresso nele. Mostra só número, valor, data e as iniciais do aluno.
+ if(path==='matricula/recibo'&&req.method==='GET'){
+  await rateLimit(DB,req,'recibo',30);
+  const c=new URL(req.url).searchParams.get('c')||'',r=/^[0-9a-f-]{36}$/i.test(c)?await receiptData(DB,'payment',c.toLowerCase()):null;
+  const body=r?`<h1>Recibo verdadeiro</h1><p>Recibo nº <b>${escHtml(r.numero)}</b>, emitido pelo Curso General Telles Pires.</p><p>Aluno(a): ${escHtml(initials(r.aluno))}<br>Referente a: ${escHtml(r.referente)}<br>Valor pago: ${escHtml(brl(r.valor_pago))}<br>Data do pagamento: ${br(r.pago_em)}</p>`
+   :'<h1>Recibo não encontrado</h1><p>Confira o endereço impresso no recibo. Em caso de dúvida, fale com a secretaria do GETEPÊ.</p>';
+  return new Response(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Conferir recibo · GETEPÊ</title><link rel="stylesheet" href="${RECEIPT_FONTS}"><style>${RECEIPT_CSS}</style></head><body><main class="ok"><img src="${RECEIPT_LOGO}" alt="Logotipo do Curso General Telles Pires">${body}</main></body></html>`,{status:r?200:404,headers:htmlHeaders()});
+ }
  // Confere se a pessoa é ex-aluna, para a página mostrar o desconto: CPF e nascimento juntos ou o nome completo. Tem limite por IP.
  if(path==='matricula/desconto'&&req.method==='POST'){
   const b=await readBody(req,500),cpf=validCpf(String(b.cpf||'')),birth=isDate(b.nascimento)?b.nascimento:'',name=text(b.nome,5,120)||'';
@@ -823,6 +914,13 @@ export async function enrollmentAdmin(req:Request,path:string,DB:D1Database,staf
   // Sempre envia: a planilha de alunos marca a parcela como paga, mesmo quando a situação da matrícula não muda.
   await syncEnrollment(DB,sync,inst.enrollment_id);
   return json({ok:true});
+ }
+ // Recibo da parcela paga, pronto para imprimir ou salvar em PDF. Fica no registro de alterações quem emitiu e quando.
+ if(path==='admin/financeiro/recibo'&&GET){
+  can('admin','financeiro','secretaria');const r=await receiptData(DB,'installment',q('parcela'));if(!r)fail('Esta parcela não tem pagamento confirmado.',404);
+  await audit(DB,req,staff,'recibo_emitido','installment',q('parcela'),{recibo:r.numero,pagamento:r.codigo}).run();
+  const nonce=uuid().replace(/-/g,'');
+  return new Response(receiptPage(r,url.origin,nonce),{headers:htmlHeaders(nonce)});
  }
  if(path==='admin/financeiro/cancelar-parcela'&&POST){
   can('admin','financeiro');const b=await readBody(req,2000),id=String(b.parcela||''),reason=text(b.motivo,3,300);if(!reason)fail('Informe o motivo do cancelamento.');
