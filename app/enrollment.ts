@@ -418,8 +418,8 @@ async function rateLimit(DB:D1Database,req:Request,scope:string,max:number){cons
 // e o normal volta sozinho. Quem se matriculou na campanha continua com o preço dela (fica gravado na matrícula).
 export type Campaign={nome:string;inicio:string;fim:string;planos:Record<string,string>};// plano da campanha -> plano normal
 let CAMPAIGNS:Campaign[]=[
- // Black Friday APMBB janeiro: R$ 4.800 por R$ 4.000 (decisão do dono, 26/11/2026).
- {nome:'Black Friday',inicio:'2026-11-26T00:00:00-03:00',fim:'2026-11-30T23:59:59-03:00',planos:{'bf2026-apmbb27manha':'6f1c2a10-0011-4a00-8000-planomanha27','bf2026-apmbb27noite':'6f1c2a10-0012-4a00-8000-planonoite27'}}
+ // Black Friday APMBB janeiro: R$ 4.800 por R$ 4.000 (decisão do dono, 26/11/2026; estendida até quinta 03/12 às 23h59 em 01/12/2026).
+ {nome:'Black Friday',inicio:'2026-11-26T00:00:00-03:00',fim:'2026-12-03T23:59:59-03:00',planos:{'bf2026-apmbb27manha':'6f1c2a10-0011-4a00-8000-planomanha27','bf2026-apmbb27noite':'6f1c2a10-0012-4a00-8000-planonoite27'}}
 ];
 export function useCampaigns(list:Campaign[]){CAMPAIGNS=list}
 function campaignState(now=Date.now()){

@@ -5,11 +5,11 @@
   id:'bf-apmbb-online-2026',
   curso:'apmbb',
   inicio:Date.parse('2026-11-23T00:00:00-03:00'),
-  fim:Date.parse('2026-11-30T23:59:59-03:00'),
+  fim:Date.parse('2026-12-03T23:59:59-03:00'),
   url:'https://pay.hotmart.com/X108370961U?off=ynyxrea2',
   avista:'R$ 597',
   parcelado:'ou 12x de R$ 61,74 no cartão',
-  validade:'30/11 às 23h59'
+  validade:'03/12 às 23h59'
  };
  // Outros cursos online com link de Black Friday no mesmo período (só troca o link; o pop-up continua só do APMBB).
  const OUTROS={'soldado-pm':{url:'https://pay.hotmart.com/K55441423L?off=xkegeofa',texto:'Oferta de Black Friday até '+C.validade+'.'}};
