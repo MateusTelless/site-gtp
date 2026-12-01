@@ -27,6 +27,8 @@ namespace PonteCatraca
 
         const byte TCP_PORTA_FIXA = 2;
         const byte FORMA_LEITOR1_IDENTIFICACAO_BIO = 100;
+        const byte FORMA_LEITOR1_TECLADO_IDENTIFICACAO_BIO = 101;   // com o cadastro pela catraca ligado
+        const byte FORMA_SO_TECLADO = 1;
 
         class Estado
         {
@@ -36,6 +38,8 @@ namespace PonteCatraca
             public int pingsFalhos;
             public bool invertida;
             public int tipoBio = -1;   // módulo biométrico (0 = LN, 1 = LC, 2 = LM); -1 = desconhecido, não copia digitais
+            public bool esperandoNumeroCadastro;   // a recepção digitou a senha; agora vem o RA do aluno
+            public readonly Stopwatch desdeSenha = new Stopwatch();
             public readonly Stopwatch desdeLiberacao = new Stopwatch();
             public readonly Stopwatch desdePing = new Stopwatch();
             public readonly Stopwatch desdeTentativa = new Stopwatch();
@@ -217,8 +221,14 @@ namespace PonteCatraca
             e.aguardandoGiro = false;
             // O número no visor ajuda a saber qual catraca é qual (ex.: para preencher "catracasInvertidas").
             EasyInner.EnviarMensagemPadraoOnLine(e.numero, 0, Linhas("CATRACA " + e.numero, "COLOQUE O DEDO"));
-            Ok(EasyInner.EnviarFormasEntradasOnLine(e.numero, 0, 0, FORMA_LEITOR1_IDENTIFICACAO_BIO, 10, 17),
-                "EnviarFormasEntradasOnLine");
+            e.esperandoNumeroCadastro = false;
+            // Com o cadastro ligado o teclado também fica ativo (até 8 dígitos, mostrados como *).
+            if (CadastroLigado)
+                Ok(EasyInner.EnviarFormasEntradasOnLine(e.numero, 8, 2, FORMA_LEITOR1_TECLADO_IDENTIFICACAO_BIO, 10, 17),
+                    "EnviarFormasEntradasOnLine");
+            else
+                Ok(EasyInner.EnviarFormasEntradasOnLine(e.numero, 0, 0, FORMA_LEITOR1_IDENTIFICACAO_BIO, 10, 17),
+                    "EnviarFormasEntradasOnLine");
         }
 
         public Leitura Aguardar(int timeoutMs)
@@ -278,6 +288,13 @@ namespace PonteCatraca
             }
 
             // Se a confirmação de giro nunca chegar, não deixa a catraca travada sem ler.
+            // Senha digitada e ninguém informou o RA em 30 s: cancela o cadastro.
+            if (e.esperandoNumeroCadastro && e.desdeSenha.Elapsed.TotalSeconds > 30)
+            {
+                Log.Info("Catraca " + e.numero + ": cadastro cancelado (sem número do aluno em 30 s).");
+                Rearmar(e);
+            }
+
             if (e.aguardandoGiro && e.desdeLiberacao.Elapsed.TotalSeconds > cfg.tempoLiberacaoSegundos + 10)
             {
                 Log.Aviso("Catraca " + e.numero + ": sem confirmação de giro; rearmando a leitura.");
@@ -293,7 +310,6 @@ namespace PonteCatraca
                 case ORIGEM_BIOMETRIA:
                 case ORIGEM_LEITOR1:
                 case ORIGEM_LEITOR2:
-                case ORIGEM_TECLADO:
                     // Digital: o exemplo oficial fica só com os dígitos e tira os zeros à esquerda.
                     if (origem == ORIGEM_BIOMETRIA) cartao = new string(cartao.Where(char.IsDigit).ToArray());
                     // Com o Leitor 1 em "entrada e saída invertidas" (catraca 2 do GTP) a catraca acrescenta um dígito
@@ -312,6 +328,11 @@ namespace PonteCatraca
                         codigo = cartao,
                         origem = origem == ORIGEM_BIOMETRIA ? "digital" : "origem " + origem
                     };
+
+                case ORIGEM_TECLADO:
+                    // O teclado nunca libera a catraca: só serve para a recepção cadastrar digital (senha + RA).
+                    TratarTeclado(e, new string(cartao.Where(char.IsDigit).ToArray()));
+                    return null;
 
                 case ORIGEM_GIRO:
                     Rearmar(e);

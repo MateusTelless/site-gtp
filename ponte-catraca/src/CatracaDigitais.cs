@@ -48,7 +48,7 @@ namespace PonteCatraca
         void TalvezSincronizarDigitais()
         {
             if (!cfg.sincronizarDigitais) return;
-            if (catracas.Any(e => !e.conectada || e.aguardandoGiro || e.tipoBio < 0)) return;
+            if (catracas.Any(e => !e.conectada || e.aguardandoGiro || e.esperandoNumeroCadastro || e.tipoBio < 0)) return;
             // Nunca atrapalha quem está passando: espera 20 s sem nenhum dedo nas catracas (teste de 19/11/2026:
             // com blocos de 1,5 s a liberação chegava atrasada e a catraca travava antes do giro).
             if (desdeUltimoDedo.IsRunning && desdeUltimoDedo.Elapsed.TotalSeconds < 20) return;

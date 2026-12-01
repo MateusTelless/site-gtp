@@ -120,6 +120,12 @@ namespace PonteCatraca
         [DllImport(Dll, CallingConvention = Cc)]
         public static extern byte RespostaEnviarDigitalUsuarioBio(int inner);
 
+        // Cadastro de digital no leitor da própria catraca (FrmBioController6xx.inserirTemplateUsr).
+        [DllImport(Dll, CallingConvention = Cc, CharSet = CharSet.Ansi)]
+        public static extern byte RequisitarCadastrarUsuarioLeitorInnerBio(int inner, int tipoModBio, byte solicitacao, string usuario);
+        [DllImport(Dll, CallingConvention = Cc)]
+        public static extern byte RespostaCadastrarUsuarioLeitorInnerBio(int inner);
+
         public const byte RET_BIO_USR_JA_CADASTRADO = 131, RET_BIO_USR_NAO_CADASTRADO = 132, RET_BIO_BASE_CHEIA = 133;
         public const byte RET_BIO_MODULO_INCORRETO = 250;
     }

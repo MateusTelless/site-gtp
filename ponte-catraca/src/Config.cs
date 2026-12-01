@@ -35,6 +35,9 @@ namespace PonteCatraca
         public Dictionary<string, string> comandoLiberar = new Dictionary<string, string>();
         // Deixa cadastrar digital pelo menu da própria catraca (como hoje: menu, número, dedo 3 vezes).
         public bool permitirCadastroNaCatraca = true;
+        // Senha que a recepção digita no teclado da catraca para cadastrar digital (6 a 8 números).
+        // Com o valor de exemplo o cadastro pela catraca fica desligado.
+        public string codigoCadastro = "TROQUE-AQUI";
         public int qtdDigitosCodigo = 14;
 
         // Códigos que sempre passam (professores, equipe), mesmo sem internet

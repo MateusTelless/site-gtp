@@ -6,7 +6,7 @@ namespace PonteCatraca
 {
     public static class Programa
     {
-        public const string Versao = "0.2.4";
+        public const string Versao = "0.2.5";
 
         /// Uso:
         ///   PonteCatraca.exe              -> roda como serviço do Windows (instalado com instalar-servico.ps1)
@@ -66,6 +66,12 @@ namespace PonteCatraca
                 + "; invertidas: " + (cfg.catracasInvertidas.Count == 0 ? "nenhuma" : string.Join(", ", cfg.catracasInvertidas) + " (libera com " + cfg.liberarInvertidaCom + ")")
                 + (cfg.liberarSaidaSempre ? "; ATENÇÃO: liberarSaidaSempre=true (dedo também na saída)" : "")
                 + "; sempre liberados: " + (cfg.codigosSempreLiberados.Count == 0 ? "nenhum" : string.Join(", ", cfg.codigosSempreLiberados)) + ".");
+            {
+                var c = cfg.codigoCadastro ?? "";
+                var ok = c.Length >= 6 && c.Length <= 8 && System.Linq.Enumerable.All(c, char.IsDigit);
+                if (ok) Log.Info("  cadastro de digital pela catraca: ligado (senha de " + c.Length + " dígitos).");
+                else Log.Aviso("  cadastro de digital pela catraca: DESLIGADO. Para ligar, coloque em \"codigoCadastro\" uma senha de 6 a 8 números.");
+            }
 
             ICatraca catraca;
             if (cfg.modoCatraca == "simulada") catraca = new CatracaSimulada(cfg);

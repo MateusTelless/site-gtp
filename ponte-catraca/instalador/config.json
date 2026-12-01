@@ -14,6 +14,7 @@
   "comandoLiberar": { "1": "entrada", "2": "saida" },
   "qtdDigitosCodigo": 14,
 
+  "codigoCadastro": "TROQUE-AQUI",
   "codigosSempreLiberados": [],
   "pastaDados": "dados"
 }
