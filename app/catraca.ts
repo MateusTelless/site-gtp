@@ -25,7 +25,8 @@ function diasAtras(dia:string,n:number){const d=new Date(dia+'T12:00:00Z');d.set
 /** Visor da Inner: 16 caracteres, sem acento. Usa primeiro e último nome. */
 function nomeVisor(nome:string){const p=nome.trim().split(/\s+/);const curto=p.length>1?p[0]+' '+p[p.length-1]:p[0]||'';return curto.normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().slice(0,16)}
 
-const CODIGO_SQL="COALESCE(NULLIF(s.access_code,''),s.legacy_code)";
+// Número da catraca: o definido na ficha, o antigo do Secullum ou, sem nenhum dos dois, o RA (regra do GETEPE).
+const CODIGO_SQL="COALESCE(NULLIF(s.access_code,''),NULLIF(s.legacy_code,''),NULLIF(s.ra,''))";
 const SUFIXO_SECULLUM='26';
 
 export async function listaLiberados(DB:D1Database,toleranciaDias:number){
