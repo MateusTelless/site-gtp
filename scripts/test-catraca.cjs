@@ -27,7 +27,8 @@ function aluno(id,nome,{codigo,legado=null,status='ativo',matricula='ativa',venc
 aluno(1,'Maria da Silva Souza',{codigo:'1042',vencida:10});
 aluno(2,'João Lima',{codigo:'1043',vencida:-6});
 aluno(3,'Ana Paula Reis',{codigo:'1044',vencida:-3});
-aluno(4,'Bruno Alves',{codigo:'1045',matricula:'aguardando_biometria'});
+aluno(4,'Bruno Alves',{codigo:'1045',matricula:'aguardando_pagamento'});
+aluno(10,'Paga Sem Digital',{codigo:'1047',matricula:'aguardando_biometria'});
 aluno(5,'Carla Dias',{codigo:'1046',status:'inativo'});
 aluno(6,'Sem Código',{codigo:null});
 aluno(7,'Legado Secullum',{codigo:'',legado:'000777'});
@@ -49,11 +50,12 @@ async function run(){
  assert.deepEqual([por['1043'].liberado,por['1043'].mensagem,por['1043'].motivo],[false,'VER NA RECEPCAO','pagamento_atrasado'],'6 dias de atraso > 5 de tolerância');
  assert.equal(por['1044'].liberado,true,'3 dias de atraso dentro da tolerância');
  assert.equal(por['1045'].motivo,'matricula_inativa');assert.equal(por['1045'].mensagem,'VER NA RECEPCAO');
+ assert.equal(por['1047'].liberado,true,'contrato assinado e pago, falta só a digital: precisa passar depois de cadastrar o dedo');
  assert.equal(por['1046'].motivo,'matricula_inativa');
  assert.equal(por['777'].liberado,true,'usa o código legado do Secullum, sem zeros');
  assert.equal(por['2000'].motivo,'codigo_duplicado');assert.equal(por['2000'].mensagem,'VER NA RECEPCAO');
  assert.equal(lista.pessoas.filter(p=>p.codigo==='2000').length,2);
- assert.equal(lista.pessoas.length,16,'aluno sem código fica de fora; cada um vai também com o número do Secullum (código + 26)');
+ assert.equal(lista.pessoas.length,18,'aluno sem código fica de fora; cada um vai também com o número do Secullum (código + 26)');
  assert.deepEqual(por['104226'],{...por['1042'],codigo:'104226'},'digital do Secullum (RA + 26) vale como o RA');
  assert.equal(por['104326'].motivo,'pagamento_atrasado','o número antigo segue o bloqueio do aluno');
  assert.equal(por['1043'].nome,'JOAO LIMA','sem acento');

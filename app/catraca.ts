@@ -32,7 +32,9 @@ const SUFIXO_SECULLUM='26';
 export async function listaLiberados(DB:D1Database,toleranciaDias:number){
  const limite=diasAtras(todaySP(),toleranciaDias);
  const rows=(await DB.prepare(`SELECT s.id,${CODIGO_SQL} AS codigo,p.full_name,s.status,
-   EXISTS(SELECT 1 FROM enrollments e WHERE e.student_id=s.id AND e.status='ativa') AS ativa,
+   -- "aguardando_biometria" = contrato assinado e pago, só falta a digital: precisa estar na lista para,
+   -- depois de cadastrar o dedo na catraca, já conseguir passar.
+   EXISTS(SELECT 1 FROM enrollments e WHERE e.student_id=s.id AND e.status IN ('ativa','aguardando_biometria')) AS ativa,
    (SELECT COUNT(*) FROM installments i JOIN enrollments e ON e.id=i.enrollment_id
      WHERE e.student_id=s.id AND e.status<>'cancelada' AND i.status='aberta' AND i.due_on<?1) AS vencidas
   FROM students s JOIN people p ON p.id=s.person_id

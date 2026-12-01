@@ -31,12 +31,18 @@ for (const x of D1) { if (!x.ra) continue; let a = banco.get(x.ra); if (!a) banc
   if (x.eid && !a.enr.has(x.eid)) a.enr.set(x.eid, { id: x.eid, st: x.est, orig: x.eorig });
   if (x.iid && x.est !== 'cancelada' && x.ist !== 'cancelada') a.inst.push(x); }
 const q = s => "'" + String(s).replace(/'/g, "''") + "'";
-const sql = [], log = { baixas: [], datas: 0, status: [], semBanco: [], duvida: [] };
+const sql = [], log = { baixas: [], datas: 0, status: [], semBanco: [], duvida: [], ativadas: [], semContrato: [] };
 for (const p of planilha.values()) {
   const a = banco.get(p.ra); if (!a) { log.semBanco.push(p.ra); continue; }
   // situação
   if (p.key === 'DESLIGADO' && a.sst === 'ativo') { sql.push(`UPDATE students SET status='inativo' WHERE id=${q(a.sid)}`); for (const e of a.enr.values()) if (e.st !== 'cancelada') sql.push(`UPDATE enrollments SET status='cancelada',status_reason='Desligado na planilha Alunos 2027',updated_at=${q(now)} WHERE id=${q(e.id)}`); log.status.push(p.ra + ' desligado'); }
   if (p.key === 'OUTRA') log.duvida.push(p.ra + ' (' + p.sit + ')');
+  // Matrícula do site com contrato assinado ("aguardando_pagamento") e pagamento lançado na planilha:
+  // passa para "aguardando_biometria", como o site faz quando o pagamento entra pelo serviço de cobrança.
+  if (p.key !== 'DESLIGADO' && p.pagoTotal > 0) for (const e of a.enr.values()) {
+    if (e.st === 'aguardando_pagamento') { sql.push(`UPDATE enrollments SET status='aguardando_biometria',updated_at=${q(now)} WHERE id=${q(e.id)} AND status='aguardando_pagamento'`); e.st = 'aguardando_biometria'; log.ativadas.push(p.ra); }
+    else if (e.st === 'aguardando_assinatura') log.semContrato.push(p.ra);
+  }
   // baixas: o que a planilha mostra como pago cobre as parcelas do banco em ordem de vencimento
   const inst = a.inst.slice().sort((x, y) => x.due_on < y.due_on ? -1 : 1);
   if (!inst.length) { a.depois = inst; continue; }
@@ -71,4 +77,4 @@ for (const p of planilha.values()) { const a = banco.get(p.ra); if (!a || p.key 
   const venceuPlan = p.parc.some(x => !x.quit && x.venc < limite);
   if (venceuBanco) bloqueados.push(p.ra);
   if (venceuBanco !== venceuPlan) difs.push(p.ra + ' banco=' + venceuBanco + ' planilha=' + venceuPlan); }
-console.log(JSON.stringify({ hoje, limite, comandos: sql.length, baixas: log.baixas.length, datasAjustadas: log.datas, desligados: log.status, semBanco: log.semBanco, duvida: log.duvida, bloqueadosPorAtraso: bloqueados, diferencasComPlanilha: difs, amostraBaixas: log.baixas.slice(0, 15) }, null, 1));
+console.log(JSON.stringify({ hoje, limite, comandos: sql.length, baixas: log.baixas.length, datasAjustadas: log.datas, desligados: log.status, semBanco: log.semBanco, duvida: log.duvida, pagasAguardandoDigital: log.ativadas, pagasSemContratoAssinado: log.semContrato, bloqueadosPorAtraso: bloqueados, diferencasComPlanilha: difs, amostraBaixas: log.baixas.slice(0, 15) }, null, 1));
